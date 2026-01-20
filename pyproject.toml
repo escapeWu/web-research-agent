@@ -1,0 +1,21 @@
+[project]
+name = "multi-agent-research"
+version = "0.2.0"
+description = "Multi-agent research system with FastAPI WebUI using Claude Agents SDK"
+requires-python = ">=3.10"
+dependencies = [
+    "claude-agent-sdk>=0.1.0",
+    "python-dotenv>=1.0.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "sse-starlette>=2.0.0",
+    "pydantic>=2.0.0",
+    "websockets>=16.0",
+]
+
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["research_agent*"]
