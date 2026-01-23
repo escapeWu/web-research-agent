@@ -12,7 +12,7 @@ except ImportError:
 
 # Base paths
 BASE_DIR = Path(__file__).parent.parent
-PROMPTS_DIR = BASE_DIR / "research_agent" / "prompts"
+PROMPTS_DIR = Path(__file__).parent / "agent" / "prompts"
 FILES_DIR = BASE_DIR / "files"
 LOGS_DIR = BASE_DIR / "logs"
 

@@ -339,3 +339,4 @@ credentials/
 config.local.py
 config.local.json
 settings.local.json
+.ace-tool/

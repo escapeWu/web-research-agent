@@ -4,7 +4,7 @@ import asyncio
 import sys
 import logging
 from pathlib import Path
-from typing import Optional, Any, TYPE_CHECKING
+from typing import Optional, Any, Dict, TYPE_CHECKING
 
 # Fix Windows asyncio subprocess support
 if sys.platform == "win32":
@@ -24,11 +24,55 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def load_prompt(filename: str) -> str:
-    """Load a prompt from the prompts directory."""
+def load_prompt_from_file(filename: str) -> str:
+    """Load a prompt from the prompts directory (fallback)."""
     prompt_path = PROMPTS_DIR / filename
-    with open(prompt_path, "r", encoding="utf-8") as f:
-        return f.read().strip()
+    if prompt_path.exists():
+        with open(prompt_path, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    return ""
+
+
+# Default agent configurations (fallback when database is unavailable)
+DEFAULT_AGENT_CONFIGS = {
+    "researcher": {
+        "description": (
+            "Use this agent when you need to gather research information on any topic. "
+            "The researcher uses web search to find relevant information, articles, and sources "
+            "from across the internet. Writes research findings to files/research_notes/ "
+            "for later use by report writers. Ideal for complex research tasks "
+            "that require deep searching and cross-referencing."
+        ),
+        "tools": ["WebSearch", "Write"],
+        "model": "haiku",
+        "prompt_file": "researcher.txt",
+    },
+    "data-analyst": {
+        "description": (
+            "Use this agent AFTER researchers have completed their work to generate quantitative "
+            "analysis and visualizations. The data-analyst reads research notes from files/research_notes/, "
+            "extracts numerical data (percentages, rankings, trends, comparisons), and generates "
+            "charts using Python/matplotlib via Bash. Saves charts to files/charts/ and writes "
+            "a data summary to files/data/. Use this before the report-writer to add visual insights."
+        ),
+        "tools": ["Glob", "Read", "Bash", "Write"],
+        "model": "haiku",
+        "prompt_file": "data_analyst.txt",
+    },
+    "report-writer": {
+        "description": (
+            "Use this agent when you need to create a formal research report document. "
+            "The report-writer reads research findings from files/research_notes/, data analysis "
+            "from files/data/, and charts from files/charts/, then synthesizes them into clear, "
+            "concise, professionally formatted PDF reports in files/reports/ using reportlab. "
+            "Ideal for creating structured documents with proper citations, data, and embedded visuals. "
+            "Does NOT conduct web searches - only reads existing research notes and creates PDF reports."
+        ),
+        "tools": ["Skill", "Write", "Glob", "Read", "Bash"],
+        "model": "haiku",
+        "prompt_file": "report_writer.txt",
+    },
+}
 
 
 class AgentManager:
@@ -37,6 +81,8 @@ class AgentManager:
 
     Encapsulates all agent-related logic and converts stream output
     to WebSocket events for real-time transmission.
+
+    Supports dynamic configuration loading from database with fallback to defaults.
     """
 
     def __init__(
@@ -47,16 +93,10 @@ class AgentManager:
         self._connection_manager = connection_manager
         self.session_manager = session_manager or get_session_manager()
 
-        # Load prompts
-        self.prompts = {
-            "lead_agent": load_prompt("lead_agent.txt"),
-            "researcher": load_prompt("researcher.txt"),
-            "data_analyst": load_prompt("data_analyst.txt"),
-            "report_writer": load_prompt("report_writer.txt"),
-        }
-
-        # Define subagents
-        self.agents = self._create_agent_definitions()
+        # Cached prompts and agents (loaded from DB or defaults)
+        self._prompts: Dict[str, str] = {}
+        self._agents: Dict[str, AgentDefinition] = {}
+        self._configs_loaded = False
 
     @property
     def connection_manager(self) -> "ConnectionManager":
@@ -66,47 +106,102 @@ class AgentManager:
             self._connection_manager = get_connection_manager()
         return self._connection_manager
 
-    def _create_agent_definitions(self) -> dict:
-        """Create agent definitions matching the original CLI agent."""
-        return {
-            "researcher": AgentDefinition(
-                description=(
-                    "Use this agent when you need to gather research information on any topic. "
-                    "The researcher uses web search to find relevant information, articles, and sources "
-                    "from across the internet. Writes research findings to files/research_notes/ "
-                    "for later use by report writers. Ideal for complex research tasks "
-                    "that require deep searching and cross-referencing."
-                ),
-                tools=["WebSearch", "Write"],
-                prompt=self.prompts["researcher"],
-                model="haiku"
-            ),
-            "data-analyst": AgentDefinition(
-                description=(
-                    "Use this agent AFTER researchers have completed their work to generate quantitative "
-                    "analysis and visualizations. The data-analyst reads research notes from files/research_notes/, "
-                    "extracts numerical data (percentages, rankings, trends, comparisons), and generates "
-                    "charts using Python/matplotlib via Bash. Saves charts to files/charts/ and writes "
-                    "a data summary to files/data/. Use this before the report-writer to add visual insights."
-                ),
-                tools=["Glob", "Read", "Bash", "Write"],
-                prompt=self.prompts["data_analyst"],
-                model="haiku"
-            ),
-            "report-writer": AgentDefinition(
-                description=(
-                    "Use this agent when you need to create a formal research report document. "
-                    "The report-writer reads research findings from files/research_notes/, data analysis "
-                    "from files/data/, and charts from files/charts/, then synthesizes them into clear, "
-                    "concise, professionally formatted PDF reports in files/reports/ using reportlab. "
-                    "Ideal for creating structured documents with proper citations, data, and embedded visuals. "
-                    "Does NOT conduct web searches - only reads existing research notes and creates PDF reports."
-                ),
-                tools=["Skill", "Write", "Glob", "Read", "Bash"],
-                prompt=self.prompts["report_writer"],
-                model="haiku"
-            )
+    @property
+    def prompts(self) -> Dict[str, str]:
+        """Get prompts, loading from defaults if not yet loaded."""
+        if not self._prompts:
+            self._load_default_prompts()
+        return self._prompts
+
+    @property
+    def agents(self) -> Dict[str, AgentDefinition]:
+        """Get agent definitions, loading from defaults if not yet loaded."""
+        if not self._agents:
+            self._agents = self._create_default_agent_definitions()
+        return self._agents
+
+    def _load_default_prompts(self):
+        """Load prompts from files (fallback)."""
+        self._prompts = {
+            "lead_agent": load_prompt_from_file("lead_agent.txt"),
+            "researcher": load_prompt_from_file("researcher.txt"),
+            "data_analyst": load_prompt_from_file("data_analyst.txt"),
+            "report_writer": load_prompt_from_file("report_writer.txt"),
         }
+
+    def _create_default_agent_definitions(self) -> Dict[str, AgentDefinition]:
+        """Create agent definitions from default configs (fallback)."""
+        agents = {}
+        for name, config in DEFAULT_AGENT_CONFIGS.items():
+            prompt_key = name.replace("-", "_")
+            prompt = self.prompts.get(prompt_key, "")
+            agents[name] = AgentDefinition(
+                description=config["description"],
+                tools=config["tools"],
+                prompt=prompt,
+                model=config["model"],
+            )
+        return agents
+
+    async def load_configs_from_db(self):
+        """Load agent configurations from database."""
+        try:
+            from backend.db.config import AsyncSessionLocal
+            from backend.db.repository import AgentConfigRepository, PromptTemplateRepository
+
+            async with AsyncSessionLocal() as session:
+                # Load prompt templates
+                prompt_repo = PromptTemplateRepository(session)
+                templates = await prompt_repo.get_all()
+
+                prompts = {}
+                for template in templates:
+                    prompts[template.agent_type] = template.content
+                # Always load lead_agent from file
+                prompts["lead_agent"] = load_prompt_from_file("lead_agent.txt")
+
+                # Load agent configs
+                agent_repo = AgentConfigRepository(session)
+                agent_configs = await agent_repo.get_all()
+
+                agents = {}
+                for config in agent_configs:
+                    # Get prompt from template or fallback
+                    prompt_key = config.name.replace("-", "_")
+                    if config.prompt_template:
+                        prompt = config.prompt_template.content
+                    else:
+                        prompt = prompts.get(prompt_key, "")
+
+                    agents[config.name] = AgentDefinition(
+                        description=config.description,
+                        tools=config.tools,
+                        prompt=prompt,
+                        model=config.model,
+                    )
+
+                if agents:
+                    self._agents = agents
+                    self._prompts = prompts
+                    self._configs_loaded = True
+                    logger.info(f"Loaded {len(agents)} agent configs from database")
+                else:
+                    logger.warning("No agents in database, using defaults")
+                    self._load_default_prompts()
+                    self._agents = self._create_default_agent_definitions()
+
+        except Exception as e:
+            logger.warning(f"Failed to load configs from database: {e}, using defaults")
+            self._load_default_prompts()
+            self._agents = self._create_default_agent_definitions()
+
+    async def reload_configs(self):
+        """Reload configurations from database."""
+        self._configs_loaded = False
+        self._prompts = {}
+        self._agents = {}
+        await self.load_configs_from_db()
+        logger.info("Agent configurations reloaded")
 
     async def process_message(self, session_id: str, message: str):
         """

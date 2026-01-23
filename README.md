@@ -2,20 +2,72 @@
 
 A multi-agent research system that coordinates specialized subagents to research any topic and generate comprehensive PDF reports with data visualizations.
 
+## Features
+
+- **Multi-Agent Orchestration**: Lead agent coordinates specialized subagents in parallel
+- **Real-time Web UI**: React frontend with WebSocket-based live streaming
+- **Dynamic Agent Configuration**: Database-backed agent configs with REST API management
+- **PDF Report Generation**: Professional reports with embedded charts using ReportLab
+- **Data Visualization**: Matplotlib-generated charts and graphs
+
+## Architecture
+
+```
+┌─────────────────┐     WebSocket      ┌──────────────────┐
+│  Frontend       │◄──────────────────►│  Backend         │
+│  (React/Vite)   │                    │  (FastAPI)       │
+│  :5173          │     REST API       │  :8000           │
+└─────────────────┘◄──────────────────►└──────────────────┘
+                                              │
+                                              ▼
+                                       ┌──────────────────┐
+                                       │  Claude SDK      │
+                                       │  + Subagents     │
+                                       └──────────────────┘
+                                              │
+                                              ▼
+                                       ┌──────────────────┐
+                                       │  SQLite DB       │
+                                       │  (Agent Configs) │
+                                       └──────────────────┘
+```
+
 ## Quick Start
+
+### Prerequisites
+
+- Python 3.10+
+- Node.js 18+
+- pnpm
+- uv (Python package manager)
+
+### Environment Setup
+
+```bash
+export ANTHROPIC_API_KEY="your-api-key"
+```
+
+### Backend
 
 ```bash
 # Install dependencies
 uv sync
 
-# Set your API key
-export ANTHROPIC_API_KEY="your-api-key"
-
-# Run the agent
-uv run python research_agent/agent.py
+# Start server (port 8000)
+uv run python -m backend.main
 ```
 
-Then ask: "Research quantum computing developments in 2025"
+### Frontend
+
+```bash
+cd frontend
+
+# Install dependencies
+pnpm install
+
+# Start dev server (port 5173)
+pnpm dev
+```
 
 ## How It Works
 
@@ -34,22 +86,32 @@ Then ask: "Research quantum computing developments in 2025"
 | **Data Analyst** | `Glob`, `Read`, `Bash`, `Write` | Extracts metrics, generates charts |
 | **Report Writer** | `Skill`, `Write`, `Glob`, `Read`, `Bash` | Creates PDF reports with embedded visuals |
 
-## Slash Commands
+## API Endpoints
 
-| Command | Description |
-|---------|-------------|
-| `/research <topic>` | Start focused research on any topic |
-| `/competitive-analysis <company>` | Analyze companies or products |
-| `/market-trends <industry>` | Research industry trends |
-| `/fact-check <claim>` | Verify claims and statements |
-| `/summarize` | Summarize all current research findings |
+### Chat & Research
 
-## Example Queries
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/chat` | Send research request |
+| WS | `/api/ws/{session_id}` | Real-time streaming |
 
-- "Research quantum computing developments"
-- "What are current trends in renewable energy?"
-- `/competitive-analysis Tesla`
-- `/market-trends artificial intelligence`
+### Agent Configuration
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/config/agents` | List all agents |
+| GET | `/api/config/agents/{name}` | Get agent by name |
+| POST | `/api/config/agents` | Create agent |
+| PUT | `/api/config/agents/{id}` | Update agent |
+| DELETE | `/api/config/agents/{id}` | Delete agent |
+| POST | `/api/config/refresh` | Reload runtime configs |
+
+### Files & Artifacts
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/files/artifacts` | List generated files |
+| GET | `/api/files/download/{path}` | Download file |
 
 ## Output Structure
 
@@ -60,51 +122,37 @@ files/
 ├── charts/             # PNG visualizations
 └── reports/            # Final PDF reports
 
-logs/
-└── session_YYYYMMDD_HHMMSS/
-    ├── transcript.txt      # Human-readable conversation
-    └── tool_calls.jsonl    # Structured tool usage log
+data/
+└── research_agent.db   # SQLite database (agent configs)
 ```
 
-## Subagent Tracking with Hooks
+## Database
 
-The system tracks all tool calls using SDK hooks.
+SQLite database at `data/research_agent.db` stores:
+- `agent_configs` - Agent definitions (name, tools, model, description)
+- `prompt_templates` - System prompts for each agent type
 
-### What Gets Tracked
+Agent configurations can be managed via the REST API without restarting the server.
 
-- **Who**: Which agent (RESEARCHER-1, DATA-ANALYST-1, etc.)
-- **What**: Tool name (WebSearch, Write, Bash, etc.)
-- **When**: Timestamp
-- **Input/Output**: Parameters and results
+## Example Queries
 
-### How It Works
+- "Research quantum computing developments"
+- "What are current trends in renewable energy?"
+- "Analyze the electric vehicle market"
 
-Hooks intercept every tool call before and after execution:
+## Development
 
-```python
-hooks = Hooks(
-    pre_tool_use=[tracker.pre_tool_use_hook],
-    post_tool_use=[tracker.post_tool_use_hook]
-)
+```bash
+# Backend
+uv run python -m backend.main
+
+# Frontend
+cd frontend && pnpm dev
+
+# Lint frontend
+cd frontend && pnpm lint
 ```
 
-The `parent_tool_use_id` links tool calls to their subagent:
-- Lead Agent spawns a Researcher via `Task` tool → gets ID "task_123"
-- All tool calls from that Researcher include `parent_tool_use_id = "task_123"`
-- Hooks use this ID to identify which subagent made the call
+## License
 
-### Log Output
-
-**transcript.txt** - Human-readable:
-```
-[RESEARCHER-1] → WebSearch
-    Input: query='quantum computing 2025'
-[DATA-ANALYST-1] → Bash
-    Input: python matplotlib chart generation
-```
-
-**tool_calls.jsonl** - Structured JSON:
-```json
-{"event":"tool_call_start","agent_id":"RESEARCHER-1","tool_name":"WebSearch",...}
-{"event":"tool_call_complete","success":true,"output_size":15234}
-```
+MIT
