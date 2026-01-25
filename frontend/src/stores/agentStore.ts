@@ -56,6 +56,7 @@ interface AgentState {
   // Actions
   addSubagent: (subagent: Subagent) => void;
   completeSubagent: (subagentId: string) => void;
+  completeAllSubagents: () => void;
   setCurrentTool: (tool: ToolCall | null) => void;
   setStatus: (status: AgentState['status']) => void;
   addThinkingStep: (step: ThinkingStep) => void;
@@ -83,6 +84,12 @@ export const useAgentStore = create<AgentState>((set) => ({
       activeSubagents: state.activeSubagents.map((s) =>
         s.subagent_id === subagentId ? { ...s, is_active: false } : s
       ),
+    }));
+  },
+
+  completeAllSubagents: () => {
+    set((state) => ({
+      activeSubagents: state.activeSubagents.map((s) => ({ ...s, is_active: false })),
     }));
   },
 

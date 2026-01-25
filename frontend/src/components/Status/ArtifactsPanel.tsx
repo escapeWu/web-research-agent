@@ -114,7 +114,7 @@ function ArtifactCard({ artifact, isPrimary = false }: ArtifactCardProps) {
 }
 
 export function ArtifactsPanel() {
-  const { artifactsData, status } = useAgentStore();
+  const { artifactsData } = useAgentStore();
 
   // Don't show if no artifacts or still processing
   if (!artifactsData || artifactsData.total_count === 0) {

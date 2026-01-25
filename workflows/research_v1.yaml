@@ -1,0 +1,87 @@
+# Research Workflow v1.0
+# Multi-stage research workflow: Research → Analysis → Report
+
+workflow:
+  id: "research_v1"
+  name: "Research Workflow"
+  description: "多阶段研究工作流：搜索 → 分析 → 报告"
+  version: "1.0.0"
+
+metadata:
+  default_model: "sonnet"
+  artifacts_base_path: "files/"
+
+stages:
+  - id: "research"
+    name: "Research Stage"
+    type: "parallel"
+    parallelism: "2-4"
+    agent_type: "researcher"
+    instructions: "将用户请求分解为2-4个子主题，并行研究。使用 WebSearch 工具搜索信息，将研究笔记写入 files/research_notes/ 目录。"
+    output_dir: "research_notes/"
+    timeout: 300
+    retry_count: 2
+    failure_policy: "retry"
+
+  - id: "analysis"
+    name: "Data Analysis Stage"
+    type: "sequential"
+    agent_type: "data-analyst"
+    depends_on: ["research"]
+    instructions: "读取 files/research_notes/ 中的研究笔记，提取数据，使用 Python/matplotlib 生成图表，保存到 files/charts/，数据摘要写入 files/data/。"
+    output_dir: "charts/"
+    timeout: 300
+    retry_count: 1
+    failure_policy: "skip"
+
+  - id: "report"
+    name: "Report Generation Stage"
+    type: "sequential"
+    agent_type: "report-writer"
+    depends_on: ["analysis"]
+    instructions: "综合 files/research_notes/、files/data/ 和 files/charts/ 中的所有材料，使用 reportlab 生成 PDF 报告，保存到 files/reports/。"
+    output_dir: "reports/"
+    timeout: 600
+    retry_count: 1
+    failure_policy: "abort"
+
+agents:
+  researcher:
+    description: "网络搜索研究代理。使用 WebSearch 工具搜索相关信息、文章和来源。将研究发现写入 files/research_notes/ 以供后续使用。适合需要深度搜索和交叉引用的复杂研究任务。"
+    tools:
+      - "WebSearch"
+      - "Write"
+    model: "haiku"
+    prompt_ref: "prompts/researcher.txt"
+
+  data-analyst:
+    description: "数据分析与可视化代理。在研究人员完成工作后使用，读取 files/research_notes/ 中的研究笔记，提取数值数据（百分比、排名、趋势、比较），使用 Python/matplotlib 生成图表。图表保存到 files/charts/，数据摘要写入 files/data/。"
+    tools:
+      - "Glob"
+      - "Read"
+      - "Bash"
+      - "Write"
+    model: "haiku"
+    prompt_ref: "prompts/data_analyst.txt"
+
+  report-writer:
+    description: "报告生成代理。读取 files/research_notes/、files/data/ 和 files/charts/ 中的内容，综合生成清晰、简洁、专业格式的 PDF 报告。使用 reportlab 创建带有适当引用、数据和嵌入可视化的结构化文档。不进行网络搜索，仅读取现有研究笔记并创建 PDF 报告。"
+    tools:
+      - "Skill"
+      - "Write"
+      - "Glob"
+      - "Read"
+      - "Bash"
+    model: "haiku"
+    prompt_ref: "prompts/report_writer.txt"
+
+display_names:
+  researcher: "RESEARCHER"
+  data-analyst: "DATA-ANALYST"
+  report-writer: "REPORT-WRITER"
+
+output_mapping:
+  research_notes: "files/research_notes/"
+  data: "files/data/"
+  charts: "files/charts/"
+  reports: "files/reports/"

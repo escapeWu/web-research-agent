@@ -1,9 +1,16 @@
 import { ChatContainer } from './components/Chat/ChatContainer'
 import { AgentStatus } from './components/Status/AgentStatus'
+import { WorkflowHeader, StageStepper } from './components/Workflow'
 
 function App() {
   return (
     <div className="min-h-screen bg-dark-bg flex flex-col">
+      {/* Workflow Header */}
+      <WorkflowHeader />
+
+      {/* Stage Progress */}
+      <StageStepper />
+
       {/* Header */}
       <header className="border-b border-dark-border px-6 py-4">
         <div className="max-w-6xl mx-auto flex items-center justify-between">

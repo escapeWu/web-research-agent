@@ -15,7 +15,7 @@ export function useChat() {
   } = useChatStore();
 
   const { reset: resetAgent } = useAgentStore();
-  const { connect, sendMessage: wsSendMessage } = useWebSocket();
+  const { connect } = useWebSocket();
 
   const send = useCallback(async (message: string) => {
     if (!message.trim() || isProcessing) return;

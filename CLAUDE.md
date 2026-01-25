@@ -1,75 +1,61 @@
-# CLAUDE.md
+# web_search replace
+禁止使用 web_search tool，改用 perplexity-mcp 代替，实现联网搜索
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+# CCG 工作流增强配置
 
-## Project Overview
+## 1. Prompt 增强 (每次对话自动触发)
 
-Multi-agent research system using Claude Agent SDK. Coordinates specialized subagents (researcher, data-analyst, report-writer) to research topics and generate PDF reports with data visualizations.
+**执行时机**：用户发送消息时
+**工具调用**：调用 mcp__ace-tool__enhance_prompt
+**作用**：将模糊需求转化为结构化、可执行的任务描述
 
-## Development Commands
+## 2. 上下文全量检索 (生成代码前必须执行)
 
-```bash
-# Backend (Python/FastAPI)
-uv sync                              # Install dependencies
-uv run python -m backend.main        # Start backend server (port 8000)
+**执行时机**：在生成任何建议或代码之前
+**工具调用**：调用 mcp__ace-tool__search_context
 
-# Frontend (React/Vite)
-cd frontend
-pnpm install                         # Install dependencies
-pnpm dev                             # Start dev server (port 5173)
-pnpm build                           # Production build
-pnpm lint                            # Run ESLint
+**检索策略**：
 
-# Environment
-export ANTHROPIC_API_KEY="your-key"  # Required
-```
+- 禁止基于假设 (Assumption) 回答
+- 使用自然语言构建语义查询 (Where/What/How)
+- 完整性检查：必须获取相关类、函数、变量的完整定义与签名
+- 若上下文不足，触发递归检索直至信息完整
 
-## Architecture
+**需求对齐**：若检索后需求仍有模糊空间，必须向用户输出引导性问题列表，直至需求边界清晰（无遗漏、无冗余）。
 
-### Backend (`backend/`)
-- **main.py**: FastAPI entry point with CORS, routers, lifespan
-- **agent/research_agent.py**: `AgentManager` - manages Claude SDK client, defines subagents, processes messages via hooks
-- **agent/prompts/**: System prompts for lead_agent, researcher, data_analyst, report_writer
-- **agent/hooks/**: Real-time hooks for tool tracking and WebSocket events
-- **api/websocket.py**: WebSocket endpoint (`/api/ws/{session_id}`) for real-time streaming
-- **api/routes/**: REST endpoints for chat, commands, files
-- **core/session_manager.py**: Session state management
-- **models/events.py**: Pydantic event types for WebSocket communication
+## 3. 工作流执行原则
 
-### Frontend (`frontend/src/`)
-- **stores/agentStore.ts**: Zustand store for agent state, WebSocket messages
-- **hooks/useWebSocket.ts**: WebSocket connection hook
-- **components/Chat/**: Chat UI components
-- **components/Status/**: Agent status display
+1. 先检索，后生成：永远不要在没有调用 search_context 的情况下编写代码
+2. 增强需求：对于复杂任务，先调用 enhance_prompt 明确需求边界
+3. 智能路由：根据任务类型自动选择 Codex/Gemini/Claude
+4. 交叉验证：关键决策使用双模型并行分析
+5. 代码主权：Codex/Gemini 仅负责分析、规划、审查，禁止直接修改文件；所有代码实现由 Claude 完成
 
-### Subagent Definitions (`backend/agent/research_agent.py`)
-```python
-agents = {
-    "researcher": AgentDefinition(tools=["WebSearch", "Write"], model="haiku"),
-    "data-analyst": AgentDefinition(tools=["Glob", "Read", "Bash", "Write"], model="haiku"),
-    "report-writer": AgentDefinition(tools=["Skill", "Write", "Glob", "Read", "Bash"], model="haiku"),
-}
-```
+## 多模型协作调用规范
 
-Lead agent uses only `Task` tool to spawn subagents.
+### Codex CLI 调用 (后端任务)
 
-### Output Files
-- `files/research_notes/` - Researcher markdown findings
-- `files/data/` - Data analyst summaries
-- `files/charts/` - PNG visualizations (matplotlib)
-- `files/reports/` - Final PDF reports
+调用方式：codeagent-wrapper --backend codex - [工作目录] <<'EOF' ... EOF
+适用场景：后端逻辑、算法实现、数据库操作、API 开发、性能优化、调试分析
 
-### Skills (`.claude/skills/`)
-- **pdf**: PDF creation skill used by report-writer
-- **executive-briefing**: Executive summary generation
+### Gemini CLI 调用 (前端任务)
 
-## Key Patterns
+调用方式：codeagent-wrapper --backend gemini - [工作目录] <<'EOF' ... EOF
+适用场景：UI/UX 组件开发、CSS 样式、响应式布局、前端交互逻辑
 
-### Hook System
-Pre/PostToolUse hooks track all tool calls with `parent_tool_use_id` to identify which subagent made each call.
+### 会话复用
 
-### WebSocket Events
-Backend streams events to frontend: `text_delta`, `tool_start`, `tool_end`, `subagent_spawn`, `message_complete`, `artifacts_ready`.
+每次调用返回 SESSION_ID: xxx，后续阶段用 resume xxx 复用上下文，保持对话连贯性。
 
-### Windows Compatibility
-Uses `WindowsProactorEventLoopPolicy` for asyncio subprocess support.
+新会话调用：codeagent-wrapper --backend <codex|gemini> - [工作目录] <<'EOF' ... EOF
+复用会话调用：codeagent-wrapper --backend <codex|gemini> resume <SESSION_ID> - [工作目录] <<'EOF' ... EOF
+
+### 并行调用
+
+使用 run_in_background: true 启动后台任务，用 TaskOutput 等待结果。必须等所有模型返回后才能进入下一阶段。
+
+并行启动示例：
+Bash({ command: "codeagent-wrapper --backend codex ...", run_in_background: true, timeout: 3600000 })
+Bash({ command: "codeagent-wrapper --backend gemini ...", run_in_background: true, timeout: 3600000 })
+
+等待后台任务：TaskOutput({ task_id: <TASK_ID>, block: true, timeout: 600000 })

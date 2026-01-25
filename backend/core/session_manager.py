@@ -1,11 +1,11 @@
-"""Session state management."""
+"""Session state management with workflow support."""
 
 import asyncio
 import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Set
 from enum import Enum
 
 logger = logging.getLogger(__name__)
@@ -17,6 +17,10 @@ class SessionStatus(Enum):
     PROCESSING = "processing"
     COMPLETED = "completed"
     ERROR = "error"
+    # New workflow-related statuses
+    PAUSED = "paused"
+    SWITCHING = "switching"
+    CANCELLING = "cancelling"
 
 
 @dataclass
@@ -27,14 +31,16 @@ class SubagentInfo:
     description: str
     spawned_at: str
     tool_use_id: str
+    stage_id: Optional[str] = None  # New: Track which stage spawned this
     is_active: bool = True
 
 
 @dataclass
 class Session:
-    """Represents a chat session."""
+    """Represents a chat session with workflow support."""
     session_id: str
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
     status: SessionStatus = SessionStatus.IDLE
     messages: List[Dict[str, Any]] = field(default_factory=list)
     active_subagents: Dict[str, SubagentInfo] = field(default_factory=dict)
@@ -44,17 +50,36 @@ class Session:
     error: Optional[str] = None
     report_path: Optional[str] = None
 
+    # Workflow-related fields
+    workflow_id: Optional[str] = None
+    current_stage_id: Optional[str] = None
+    completed_stages: List[str] = field(default_factory=list)
+    artifacts: List[str] = field(default_factory=list)
+
+    # Switch state
+    switch_pending: bool = False
+    switch_target: Optional[str] = None
+    switch_mode: Optional[str] = None
+
+    # Execution context
+    execution_context: Dict[str, Any] = field(default_factory=dict)
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for API response."""
         return {
             "session_id": self.session_id,
             "status": self.status.value,
             "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "workflow_id": self.workflow_id,
+            "current_stage_id": self.current_stage_id,
+            "completed_stages": self.completed_stages,
             "active_subagents": [
                 {
                     "subagent_id": s.subagent_id,
                     "subagent_type": s.subagent_type,
                     "description": s.description,
+                    "stage_id": s.stage_id,
                     "is_active": s.is_active,
                 }
                 for s in self.active_subagents.values()
@@ -62,6 +87,7 @@ class Session:
             "current_tool": self.current_tool,
             "current_tool_agent": self.current_tool_agent,
             "message_count": len(self.messages),
+            "artifacts": self.artifacts,
         }
 
 
@@ -194,6 +220,120 @@ class SessionManager:
         await self.cancel_task(session_id)
         # Don't delete session - keep for history
         await self.update_status(session_id, SessionStatus.COMPLETED)
+
+    # ==================== Workflow Operations ====================
+
+    async def bind_workflow(self, session_id: str, workflow_id: str) -> Optional[Session]:
+        """Bind a workflow to a session."""
+        async with self._lock:
+            if session_id in self._sessions:
+                session = self._sessions[session_id]
+                session.workflow_id = workflow_id
+                session.updated_at = datetime.now().isoformat()
+                return session
+        return None
+
+    async def update_stage(self, session_id: str, stage_id: str) -> Optional[Session]:
+        """Update current stage."""
+        async with self._lock:
+            if session_id in self._sessions:
+                session = self._sessions[session_id]
+                session.current_stage_id = stage_id
+                session.updated_at = datetime.now().isoformat()
+                return session
+        return None
+
+    async def complete_stage(self, session_id: str, stage_id: str) -> Optional[Session]:
+        """Mark a stage as completed."""
+        async with self._lock:
+            if session_id in self._sessions:
+                session = self._sessions[session_id]
+                if stage_id not in session.completed_stages:
+                    session.completed_stages.append(stage_id)
+                session.current_stage_id = None
+                session.updated_at = datetime.now().isoformat()
+                return session
+        return None
+
+    async def reset_workflow(
+        self,
+        session_id: str,
+        new_workflow_id: str,
+        preserve_artifacts: bool = False
+    ) -> Optional[Session]:
+        """Reset session's workflow binding."""
+        async with self._lock:
+            if session_id not in self._sessions:
+                return None
+
+            session = self._sessions[session_id]
+
+            # Reset workflow-related state
+            session.workflow_id = new_workflow_id
+            session.current_stage_id = None
+            session.completed_stages = []
+            session.active_subagents = {}
+
+            # Reset switch state
+            session.switch_pending = False
+            session.switch_target = None
+            session.switch_mode = None
+
+            # Handle artifacts based on config
+            if not preserve_artifacts:
+                session.artifacts = []
+
+            # Reset status to IDLE
+            session.status = SessionStatus.IDLE
+            session.updated_at = datetime.now().isoformat()
+
+            return session
+
+    async def mark_switch_pending(
+        self,
+        session_id: str,
+        target_workflow_id: str,
+        mode: str
+    ) -> Optional[Session]:
+        """Mark session as waiting for switch."""
+        async with self._lock:
+            if session_id in self._sessions:
+                session = self._sessions[session_id]
+                session.switch_pending = True
+                session.switch_target = target_workflow_id
+                session.switch_mode = mode
+                session.status = SessionStatus.SWITCHING
+                session.updated_at = datetime.now().isoformat()
+                return session
+        return None
+
+    async def add_artifact(self, session_id: str, artifact_path: str) -> Optional[Session]:
+        """Add an artifact to the session."""
+        async with self._lock:
+            if session_id in self._sessions:
+                session = self._sessions[session_id]
+                if artifact_path not in session.artifacts:
+                    session.artifacts.append(artifact_path)
+                session.updated_at = datetime.now().isoformat()
+                return session
+        return None
+
+    async def get_artifacts(self, session_id: str) -> List[str]:
+        """Get all artifacts for a session."""
+        async with self._lock:
+            if session_id in self._sessions:
+                return self._sessions[session_id].artifacts.copy()
+        return []
+
+    async def clear_active_subagents(self, session_id: str) -> Optional[Session]:
+        """Clear all active subagents."""
+        async with self._lock:
+            if session_id in self._sessions:
+                session = self._sessions[session_id]
+                session.active_subagents = {}
+                session.updated_at = datetime.now().isoformat()
+                return session
+        return None
 
 
 # Global singleton

@@ -131,3 +131,72 @@ class ArtifactsReadyEvent(SSEEvent):
     artifacts: List[ArtifactInfo] = Field(default_factory=list, description="List of available artifacts")
     total_count: int = Field(default=0, description="Total number of artifacts")
     primary_report: Optional[ArtifactInfo] = Field(None, description="Main report file if available")
+
+
+# ==================== Workflow Events ====================
+
+
+class WorkflowStartEvent(SSEEvent):
+    """Workflow execution started."""
+    event_type: Literal["workflow_start"] = "workflow_start"
+    workflow_id: str = Field(..., description="Workflow ID")
+    workflow_name: str = Field(..., description="Workflow display name")
+    stages: List[str] = Field(default_factory=list, description="List of stage IDs")
+
+
+class WorkflowCompleteEvent(SSEEvent):
+    """Workflow execution completed."""
+    event_type: Literal["workflow_complete"] = "workflow_complete"
+    workflow_id: str = Field(..., description="Workflow ID")
+    success: bool = Field(True, description="Whether workflow completed successfully")
+    stages_completed: int = Field(0, description="Number of stages completed")
+    stages_failed: int = Field(0, description="Number of stages failed")
+
+
+class WorkflowAbortEvent(SSEEvent):
+    """Workflow execution aborted."""
+    event_type: Literal["workflow_abort"] = "workflow_abort"
+    workflow_id: str = Field(..., description="Workflow ID")
+    reason: str = Field(..., description="Abort reason")
+    aborted_subagents: List[str] = Field(default_factory=list, description="List of aborted subagent IDs")
+
+
+class WorkflowSwitchEvent(SSEEvent):
+    """Workflow switched to a different workflow."""
+    event_type: Literal["workflow_switch"] = "workflow_switch"
+    previous_workflow_id: str = Field(..., description="Previous workflow ID")
+    new_workflow_id: str = Field(..., description="New workflow ID")
+    new_stages: List[str] = Field(default_factory=list, description="Stages in new workflow")
+    preserved_artifacts: List[str] = Field(default_factory=list, description="Preserved artifact paths")
+
+
+class StageStartEvent(SSEEvent):
+    """Workflow stage started."""
+    event_type: Literal["stage_start"] = "stage_start"
+    stage_id: str = Field(..., description="Stage ID")
+    stage_name: str = Field(..., description="Stage display name")
+    expected_agents: int = Field(1, description="Expected number of subagents")
+
+
+class StageCompleteEvent(SSEEvent):
+    """Workflow stage completed."""
+    event_type: Literal["stage_complete"] = "stage_complete"
+    stage_id: str = Field(..., description="Stage ID")
+    success: bool = Field(True, description="Whether stage completed successfully")
+    duration_ms: int = Field(0, description="Duration in milliseconds")
+    error: Optional[str] = Field(None, description="Error message if failed")
+
+
+class StageRetryEvent(SSEEvent):
+    """Workflow stage being retried."""
+    event_type: Literal["stage_retry"] = "stage_retry"
+    stage_id: str = Field(..., description="Stage ID")
+    attempt: int = Field(..., description="Retry attempt number")
+    reason: str = Field(..., description="Reason for retry")
+
+
+class SubagentAbortEvent(SSEEvent):
+    """A subagent was aborted."""
+    event_type: Literal["subagent_abort"] = "subagent_abort"
+    subagent_id: str = Field(..., description="Subagent ID")
+    reason: str = Field("workflow_switch", description="Abort reason")

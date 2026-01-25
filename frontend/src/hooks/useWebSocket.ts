@@ -1,6 +1,7 @@
 import { useCallback, useRef, useEffect } from 'react';
 import { useChatStore } from '../stores/chatStore';
 import { useAgentStore, Artifact } from '../stores/agentStore';
+import { useWorkflowStore } from '../stores/workflowStore';
 
 interface WSEvent {
   event_type: string;
@@ -17,10 +18,11 @@ export function useWebSocket() {
   const wsRef = useRef<WebSocket | null>(null);
   const messageIdRef = useRef<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
-  const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const { appendToMessage, setMessageStreaming, setProcessing, setError, setSessionId } = useChatStore();
-  const { addSubagent, completeSubagent, setCurrentTool, setStatus, addThinkingStep, addDispatchAction, setArtifacts } = useAgentStore();
+  const { addSubagent, completeSubagent, completeAllSubagents, setCurrentTool, setStatus, addThinkingStep, addDispatchAction, setArtifacts } = useAgentStore();
+  const { startWorkflow, setStageStatus, switchWorkflow, reset: resetWorkflow } = useWorkflowStore();
 
   const handleMessage = useCallback((event: MessageEvent) => {
     try {
@@ -102,8 +104,66 @@ export function useWebSocket() {
           console.log('[WS] Artifacts ready:', data.total_count, 'files');
           break;
 
+        // ==================== Workflow Events ====================
+
+        case 'workflow_start':
+          startWorkflow(
+            data.workflow_id as string,
+            data.workflow_name as string,
+            data.stages as string[]
+          );
+          console.log('[WS] Workflow started:', data.workflow_name);
+          break;
+
+        case 'stage_start':
+          setStageStatus(data.stage_id as string, 'active');
+          console.log('[WS] Stage started:', data.stage_id);
+          break;
+
+        case 'stage_complete':
+          setStageStatus(
+            data.stage_id as string,
+            data.success ? 'completed' : 'error',
+            data.error as string | undefined
+          );
+          console.log('[WS] Stage completed:', data.stage_id, data.success ? 'success' : 'failed');
+          break;
+
+        case 'stage_retry':
+          console.log('[WS] Stage retry:', data.stage_id, 'attempt', data.attempt);
+          break;
+
+        case 'workflow_switch':
+          switchWorkflow(
+            data.new_workflow_id as string,
+            data.new_workflow_id as string,
+            data.new_stages as string[],
+            data.preserved_artifacts as string[]
+          );
+          completeAllSubagents();
+          console.log('[WS] Workflow switched:', data.previous_workflow_id, '->', data.new_workflow_id);
+          break;
+
+        case 'workflow_complete':
+          console.log('[WS] Workflow completed:', data.workflow_id, data.success ? 'success' : 'failed');
+          break;
+
+        case 'workflow_abort':
+          resetWorkflow();
+          console.log('[WS] Workflow aborted:', data.reason);
+          break;
+
+        case 'subagent_abort':
+          completeSubagent(data.subagent_id as string);
+          console.log('[WS] Subagent aborted:', data.subagent_id);
+          break;
+
+        // ==================== End Workflow Events ====================
+
         case 'message_complete':
         case 'completed':
+          // Mark all active subagents as completed
+          completeAllSubagents();
           if (messageIdRef.current) {
             setMessageStreaming(messageIdRef.current, false);
           }
@@ -135,7 +195,7 @@ export function useWebSocket() {
     } catch (err) {
       console.error('[WS] Error parsing message:', err);
     }
-  }, [appendToMessage, setMessageStreaming, setProcessing, setError, addSubagent, completeSubagent, setCurrentTool, setStatus, addThinkingStep, addDispatchAction, setArtifacts]);
+  }, [appendToMessage, setMessageStreaming, setProcessing, setError, addSubagent, completeSubagent, completeAllSubagents, setCurrentTool, setStatus, addThinkingStep, addDispatchAction, setArtifacts, startWorkflow, setStageStatus, switchWorkflow, resetWorkflow]);
 
   const connect = useCallback((sessionId: string, assistantMessageId: string) => {
     // Close existing connection if different session

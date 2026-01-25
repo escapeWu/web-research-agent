@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { useConfigStore, AgentConfig, AgentConfigCreate, AgentConfigUpdate, PromptTemplate } from '../stores/configStore';
+import { useConfigStore, AgentConfig, AgentConfigCreate, AgentConfigUpdate } from '../stores/configStore';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
